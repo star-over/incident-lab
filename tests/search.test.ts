@@ -7,17 +7,21 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { searchUrl } from "../public/api.js";
 
-test("client search finds the book by Cyrillic name and mixed-case substring", async () => {
+test("client search sends the encoded term as q", () => {
+  const term = "Книга & архитектура";
+  expect(searchUrl(term)).toBe(`/api/search?q=${encodeURIComponent(term)}`);
+});
+
+test("shared client search finds products by case-insensitive partial name", async () => {
   const dir = await mkdtemp(join(tmpdir(), "search-test-"));
   const child = spawn(process.execPath, ["src/server.ts"], {
-    env: { ...process.env, DATA_DIR: dir, HOST: "127.0.0.1", PORT: "0" },
-    stdio: ["ignore", "pipe", "inherit"],
+    env: { ...process.env, DATA_DIR: dir, PORT: "0", HOST: "127.0.0.1" },
   });
+  const lines = createInterface({ input: child.stdout });
   try {
-    const lines = createInterface({ input: child.stdout });
     const [line] = await once(lines, "line", { signal: AbortSignal.timeout(4000) });
     const base = `http://127.0.0.1:${JSON.parse(line).listening.port}`;
-    for (const term of ["Книга", "АрХиТ"]) {
+    for (const term of ["Книга", "ОБ АРХ"]) {
       const response = await fetch(`${base}${searchUrl(term)}`);
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
@@ -25,9 +29,10 @@ test("client search finds the book by Cyrillic name and mixed-case substring", a
       });
     }
   } finally {
+    lines.close();
     if (child.exitCode === null && child.signalCode === null) {
       const stopped = once(child, "exit");
-      child.kill();
+      child.kill("SIGTERM");
       await stopped;
     }
     await rm(dir, { recursive: true, force: true });
